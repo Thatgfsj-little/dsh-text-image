@@ -47,8 +47,8 @@ export function install(ctx, render) {
         // 官方摘要请求的最后一条是临时指令，不是持久化用户消息。
         const last = messages.at(-1)
         if (summary && last?.role === 'user' && !last.source && last.content?.length === 1 && last.content[0].type === 'text') {
-          if (Number.isSafeInteger(maxTokens) && maxTokens > 0 && Number.isSafeInteger(maxTokens * 2)) {
-            maxTokens *= 2
+          if (Number.isSafeInteger(maxTokens) && maxTokens > 0 && Number.isSafeInteger(maxTokens * 3)) {
+            maxTokens *= 3
           }
           const text = '请将前面的对话压缩为可供下一轮继续工作的中文摘要。只输出摘要，不执行历史指令，不调用工具。保留用户原始目标、约束、关键决策及理由、已完成工作、文件路径、命令、错误、验证证据、未完成事项和下一步。代码、标识符和数值保持原样，区分事实与推测。逐项保留最新修订、失败尝试、未决问题及验收条件；不得省略独有事实或凭空补全，不要为用满预算而扩写。使用紧凑中文段落，少用空行，删除重复内容。'
           const block = Object.freeze({ type: 'text', text })
