@@ -1,0 +1,49 @@
+{
+  "name": "dsh-text-image",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": "github:Thatgfsj-little/dsh-text-image",
+  "description": "中文图文上下文压缩，非视觉模型自动使用官方压缩。",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "build.js",
+    "host.test.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "locale",
+    "Cargo.toml",
+    "Cargo.lock",
+    "src",
+    "bin",
+    "compact.js",
+    "compact.test.js"
+  ],
+  "engines": {
+    "dsh": ">=0.3.0-0 <=0.4.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "cargo build --release --locked && node build.js",
+    "test": "node --test host.test.js compact.test.js"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-attachment": ">=0.3.0-0 <=0.4.0",
+    "@deepseek-ai/dsh-tools": ">=0.3.0-0 <=0.4.0"
+  },
+  "devDependencies": {
+    "@deepseek-ai/dsh-attachment": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "0.3.0-rc.4"
+  }
+}
