@@ -7,7 +7,11 @@ const profiles = {
 }
 
 export function classify(model, baseURL) {
-  if (!/(^|[/:])deepseek(?:[-_.:/]|$)/i.test(model)) return 'other'
+  const id = String(model ?? '').normalize('NFKC').trim().toLowerCase()
+  const name = id.split('/').at(-1).replace(/^[^:]+:(?=(?:deep[-_ ]?seek|深度求索|ds[-_ ]?v?\d))/i, '').split(':')[0].trim().replace(/[\s_.‐‑–—-]+/gu, '-')
+  const full = /^(?:deep-?seek|深度求索)(?:$|-|v?\d|flash|pro|chat|reasoner|r1)/
+  const short = /^ds-?(?:v?\d|flash|pro|chat|reasoner|r1)(?:[0-9-]|flash|pro|$)/
+  if (!full.test(name) && !short.test(name)) return 'other'
   try {
     const url = new URL(baseURL)
     if (url.origin === 'https://api.deepseek.com' && !url.username && !url.password) return 'official'
@@ -35,16 +39,23 @@ export function install(ctx, render) {
   const own = Object.getOwnPropertyDescriptor(llm, 'adapterStream')
   const original = own?.value ?? Object.getPrototypeOf(llm)?.adapterStream
   if (typeof original !== 'function' || own?.configurable === false) return
-  const caches = new Map(Object.keys(profiles).map(key => [key, new WeakMap()]))
+  const caches = new Map(Object.keys(profiles).map(key => [key, new Map()]))
 
   async function project(message, signal, key) {
     const cache = caches.get(key)
     const { content } = message
-    if (cache.has(message)) return cache.get(message)
     // frameSummary wraps the summary with a preamble and closing/quote block.
     if (!Array.isArray(content) || content.length < 3 ||
         !content.every(b => b.type === 'text' && typeof b.text === 'string')) return message
     const text = content.slice(1, -1).map(b => b.text).join('')
+    // Keep only attachment blocks, never reuse a different checkpoint envelope.
+    const wrap = blocks => Object.freeze({ ...message, content: Object.freeze([content[0], ...blocks, content.at(-1)]) })
+    const cached = cache.get(text)
+    if (cached) {
+      cache.delete(text)
+      cache.set(text, cached)
+      return wrap(cached)
+    }
     const parts = await render(text, signal, profiles[key].side)
     signal?.throwIfAborted()
     const pages = parts.slice()
@@ -56,9 +67,9 @@ export function install(ctx, render) {
     if (refs.length !== pages.length || refs.some(ref => !ref)) return message
     const blocks = refs.map(attachment => Object.freeze({ type: 'image', attachment }))
     if (tail) blocks.push(Object.freeze({ type: 'text', text: tail }))
-    const result = Object.freeze({ ...message, content: Object.freeze([content[0], ...blocks, content.at(-1)]) })
-    cache.set(message, result)
-    return result
+    cache.set(text, Object.freeze(blocks))
+    if (cache.size > 8) cache.delete(cache.keys().next().value)
+    return wrap(blocks)
   }
 
   async function* stream(options, prepared) {

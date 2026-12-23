@@ -93,6 +93,20 @@ assert.equal(relay[3].text.length,279)
 assert.equal(classify('vendor/DeepSeek-V4',undefined),'relay')
 assert.equal(classify('vision','https://api.deepseek.com'),'other')
 assert.equal(classify(ds,'http://api.deepseek.com'),'relay')
+for (const id of ['deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', 'DS-v4.1-flash', 'ds4.1flash', 'DeepSeekV4Flash', 'deepseek-ai/DeepSeek-V4.1-Flash:free', 'vendor:deepseek_flash', '深度求索 V4.1']) {
+  assert.equal(classify(id,'https://api.deepseek.com/v1'),'official',id)
+  assert.equal(classify(id,'https://relay.example'),'relay',id)
+}
+for (const id of ['deepseeker','notdeepseek','deepseek-ai/qwen','ds','flash','v4.1-flash']) {
+  assert.equal(classify(id,'https://api.deepseek.com'),'other',id)
+}
+const count=pngs.length
+const clone=checkpoint('文'.repeat(5383))
+const fresh={...clone,content:[{type:'text',text:'new head'}, ...clone.content.slice(1)]}
+const reused=(await send(ds,[fresh],false,'deepseek-official'))[0]
+assert.equal(reused.content[0].text,'new head')
+assert.equal(reused.content[1].attachment.width,840)
+assert.equal(pngs.length,count)
 rejectSave=true
 const failure=checkpoint('中'.repeat(315))
 assert.deepEqual(await send('vision',[failure]),[failure])
