@@ -52,7 +52,7 @@ async function send(model, messages, summary=false, provider='local') {
   const before=sent.length
   const output=await Array.fromAsync(call.stream(options))
   assert.equal(sent.length,before+1,JSON.stringify(output).slice(0,400))
-  assert.equal(sent.at(-1).maxTokens, summary && model==='vision' && forkActive ? 6144 : 2048)
+  assert.equal(sent.at(-1).maxTokens, summary && model==='vision' && forkActive ? 9216 : 2048)
   assert.equal(options.maxTokens,2048)
   return sent.at(-1).messages
 }
