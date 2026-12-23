@@ -41,14 +41,17 @@ const text = text => ({type:'text',text})
 const user = {role:'user',content:[text('official instruction')]}
 const checkpoint = body => ({role:'user',source:{kind:'compact-checkpoint'},content:[text('open'),text(body),text('close')]})
 async function send(model, messages, summary=false) {
-  const config={provider:'local',model}
+  const config={provider:'local',model,maxTokens:2048}
   const call=summary ? llm : await llm.prepareCall(config)
   const options={...config, messages, purpose:summary?'compaction':'agent', sessionId:'matrix'}
   const before=sent.length
   const output=await Array.fromAsync(call.stream(options))
   assert.equal(sent.length,before+1,JSON.stringify(output).slice(0,400))
+  assert.equal(sent.at(-1).maxTokens, summary && model==='vision' && forkActive ? 4096 : 2048)
+  assert.equal(options.maxTokens,2048)
   return sent.at(-1).messages
 }
+let forkActive=true
 const prompt=await send('vision',[user],true)
 assert.match(prompt[0].content[0].text,/中文/)
 const message=checkpoint('文'.repeat(2651))
@@ -76,6 +79,7 @@ const failure=checkpoint('中'.repeat(315))
 assert.deepEqual(await send('vision',[failure]),[failure])
 rejectSave=false
 await fork.dispose()
+forkActive=false
 assert.deepEqual(await send('vision',[message]),[message])
 assert.deepEqual(await send('vision',[user],true),[user])
 console.log(process.argv[2] ?? 'local', 'PASS', sent.length, 'streams;', pngs.length, 'PNGs; first', img.bytes, 'bytes')
