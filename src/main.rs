@@ -7,10 +7,7 @@ use std::{
     path::PathBuf,
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const SIDE: usize = 800;
 const LIMIT: u64 = 256 * 1024;
-const ROWS: usize = 42;
-const WIDTH: usize = 784;
 const TOKEN_TENTHS: usize = 13;
 
 fn font() -> Result<FontVec> {
@@ -60,16 +57,16 @@ fn advance(f: &FontVec, c: char) -> usize {
     (width - 0.01).ceil().max(4.) as usize
 }
 // 分页只记录原文切片，换行不插入尾文。
-fn pages<'a>(s: &'a str, f: &FontVec) -> Result<Vec<&'a str>> {
+fn pages<'a, const SIDE: usize>(s: &'a str, f: &FontVec) -> Result<Vec<&'a str>> {
     let (mut start, mut row, mut x) = (0, 0, 0);
     let mut out = vec![];
     for (i, c) in s.char_indices() {
         let w = advance(f, c);
-        if c != '\n' && x + w > WIDTH {
+        if c != '\n' && x + w > SIDE - 16 {
             row += 1;
             x = 0;
         }
-        if row == ROWS {
+        if row == (SIDE - 44) / 18 {
             out.push(&s[start..i]);
             if out.len() >= 32 {
                 return Err("超过 32 页".into());
@@ -87,7 +84,13 @@ fn pages<'a>(s: &'a str, f: &FontVec) -> Result<Vec<&'a str>> {
     out.push(&s[start..]);
     Ok(out)
 }
-fn draw(f: &FontVec, pixels: &mut [u8], s: &str, top: usize, color: [u8; 3]) -> Result<()> {
+fn draw<const SIDE: usize>(
+    f: &FontVec,
+    pixels: &mut [u8],
+    s: &str,
+    top: usize,
+    color: [u8; 3],
+) -> Result<()> {
     let scale = 14. * f.height_unscaled() / f.units_per_em().ok_or("字体缺少字高")?;
     let baseline = f.as_scaled(scale).ascent().round().clamp(12., 15.);
     let (mut x, mut y) = (0, top);
@@ -98,7 +101,7 @@ fn draw(f: &FontVec, pixels: &mut [u8], s: &str, top: usize, color: [u8; 3]) -> 
             continue;
         }
         let w = advance(f, c);
-        if x + w > WIDTH {
+        if x + w > SIDE - 16 {
             x = 0;
             y += 18;
         }
@@ -113,7 +116,7 @@ fn draw(f: &FontVec, pixels: &mut [u8], s: &str, top: usize, color: [u8; 3]) -> 
                 )
                 .ok_or_else(|| format!("字形不可绘制：U+{:04X}", c as u32))?;
             let b = g.px_bounds();
-            if b.min.x < 0. || b.min.y < 0. || b.max.x > 800. || b.max.y > 800. {
+            if b.min.x < 0. || b.min.y < 0. || b.max.x > SIDE as f32 || b.max.y > SIDE as f32 {
                 return Err("字形越界".into());
             }
             g.draw(|a, b_y, t| {
@@ -129,19 +132,19 @@ fn draw(f: &FontVec, pixels: &mut [u8], s: &str, top: usize, color: [u8; 3]) -> 
     }
     Ok(())
 }
-fn png(f: &FontVec, text: &str, n: usize, total: usize) -> Result<Vec<u8>> {
+fn png<const SIDE: usize>(f: &FontVec, text: &str, n: usize, total: usize) -> Result<Vec<u8>> {
     let mut pixels = vec![255; SIDE * SIDE * 3];
-    draw(
+    draw::<SIDE>(
         f,
         &mut pixels,
         &format!("第 {n} / {total} 页"),
         4,
         [170, 0, 112],
     )?;
-    draw(f, &mut pixels, text, 30, [0; 3])?;
+    draw::<SIDE>(f, &mut pixels, text, 30, [0; 3])?;
     let mut bytes = vec![];
     {
-        let mut enc = png::Encoder::new(&mut bytes, 800, 800);
+        let mut enc = png::Encoder::new(&mut bytes, SIDE as u32, SIDE as u32);
         enc.set_color(png::ColorType::Rgb);
         enc.set_compression(png::Compression::Default);
         enc.set_filter(png::FilterType::NoFilter);
@@ -149,13 +152,13 @@ fn png(f: &FontVec, text: &str, n: usize, total: usize) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-fn render(input: &str) -> Result<Vec<Value>> {
+fn render<const SIDE: usize>(input: &str) -> Result<Vec<Value>> {
     if short(input) {
         return Ok(vec![json!({"text":input})]);
     }
     let f = font()?;
     let s = input.replace("\r\n", "\n").replace('\r', "\n");
-    let mut parts = pages(&s, &f)?;
+    let mut parts = pages::<SIDE>(&s, &f)?;
     let mut out = vec![];
     let tail = if short(parts.last().unwrap()) {
         parts.pop()
@@ -163,7 +166,7 @@ fn render(input: &str) -> Result<Vec<Value>> {
         None
     };
     for (i, text) in parts.iter().enumerate() {
-        out.push(json!({"png":STANDARD.encode(png(&f,text,i+1,parts.len())?)}));
+        out.push(json!({"png":STANDARD.encode(png::<SIDE>(&f,text,i+1,parts.len())?)}));
     }
     if let Some(text) = tail {
         out.push(json!({"text":text}));
@@ -175,7 +178,11 @@ fn run() -> Result<()> {
     if io::stdin().take(LIMIT + 1).read_to_string(&mut s)? as u64 > LIMIT {
         return Err("超过 256 KiB".into());
     }
-    let output = render(&s)?;
+    let output = match env::var("DSH_TEXT_IMAGE_SIDE").as_deref() {
+        Ok("1176") => render::<1176>(&s)?,
+        Ok("840") => render::<840>(&s)?,
+        _ => render::<800>(&s)?,
+    };
     if let Some(path) = env::args_os().nth(1) {
         let path = PathBuf::from(path);
         fs::create_dir(&path)?;
@@ -211,6 +218,6 @@ mod tests {
     }
     #[test]
     fn plain() {
-        assert_eq!(render("中文\r\n").unwrap()[0]["text"], "中文\r\n");
+        assert_eq!(render::<800>("中文\r\n").unwrap()[0]["text"], "中文\r\n");
     }
 }

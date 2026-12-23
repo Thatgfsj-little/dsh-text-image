@@ -1,5 +1,32 @@
 import { admitEncodedImages } from '@deepseek-ai/dsh-attachment'
 
+const profiles = {
+  official: { side: 1176 },
+  relay: { side: 840 },
+  other: { side: 840 },
+}
+
+export function classify(model, baseURL) {
+  if (!/(^|[/:])deepseek(?:[-_.:/]|$)/i.test(model)) return 'other'
+  try {
+    const url = new URL(baseURL)
+    if (url.origin === 'https://api.deepseek.com' && !url.username && !url.password) return 'official'
+  } catch { /* 未知地址不授予官方规格。 */ }
+  return 'relay'
+}
+
+function profile(llm, options, prepared, info) {
+  const { provider, model } = options
+  let endpoint = prepared?.config?.baseURL ?? options.baseURL ?? info.baseURL
+  if (!endpoint && provider === 'deepseek-official') {
+    try {
+      const adapter = prepared?.registration?.adapter ?? llm.registration(provider).adapter
+      endpoint = adapter.dependencies.options().baseURL
+    } catch { /* 无法确认官方连接时按转发处理。 */ }
+  }
+  return classify(model, endpoint)
+}
+
 export function install(ctx, render) {
   // llm/stream receives a frozen request and next() cannot replace it.
   // Both supported runtimes pass the pinned model to this instance method.
@@ -8,16 +35,17 @@ export function install(ctx, render) {
   const own = Object.getOwnPropertyDescriptor(llm, 'adapterStream')
   const original = own?.value ?? Object.getPrototypeOf(llm)?.adapterStream
   if (typeof original !== 'function' || own?.configurable === false) return
-  const cache = new WeakMap()
+  const caches = new Map(Object.keys(profiles).map(key => [key, new WeakMap()]))
 
-  async function project(message, signal) {
+  async function project(message, signal, key) {
+    const cache = caches.get(key)
     const { content } = message
     if (cache.has(message)) return cache.get(message)
     // frameSummary wraps the summary with a preamble and closing/quote block.
     if (!Array.isArray(content) || content.length < 3 ||
         !content.every(b => b.type === 'text' && typeof b.text === 'string')) return message
     const text = content.slice(1, -1).map(b => b.text).join('')
-    const parts = await render(text, signal)
+    const parts = await render(text, signal, profiles[key].side)
     signal?.throwIfAborted()
     const pages = parts.slice()
     const tail = typeof pages.at(-1)?.text === 'string' ? pages.pop().text : ''
@@ -42,6 +70,7 @@ export function install(ctx, render) {
         : undefined)
       const inputs = info?.inputModalities
       if (Array.isArray(inputs) && inputs.includes('image') && !options.signal?.aborted) {
+        const key = profile(llm, options, prepared, info)
         let maxTokens = options.maxTokens
         const messages = options.messages.slice()
         // 官方摘要请求的最后一条是临时指令，不是持久化用户消息。
@@ -56,7 +85,7 @@ export function install(ctx, render) {
         }
         for (const [i, m] of messages.entries()) {
           if (m.role === 'user' && m.source?.kind === 'compact-checkpoint') {
-            messages[i] = await project(m, options.signal)
+            messages[i] = await project(m, options.signal, key)
           }
         }
         if (!options.signal?.aborted && messages.some((m, i) => m !== options.messages[i])) {
