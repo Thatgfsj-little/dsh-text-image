@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Text to Image",
+    "description": "Render text as PNG pages and return any remaining short tail as text."
+  }
+}
