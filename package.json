@@ -1,6 +1,6 @@
 {
   "name": "dsh-text-image",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "repository": "github:Thatgfsj-little/dsh-text-image",
   "description": "中文图文上下文压缩，非视觉模型自动使用官方压缩。",

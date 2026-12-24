@@ -8,9 +8,10 @@ export const inject = ['tools', 'attachments', 'llm']
 const suffix = process.platform === 'win32' ? '.exe' : ''
 const binary = fileURLToPath(new URL(`./bin/dsh-text-image${suffix}`, import.meta.url))
 
-function renderText(text, signal) {
+function renderText(text, signal, side = 800) {
   return new Promise((resolve, reject) => {
     const child = childProcess.execFile(binary, [], {
+      env: { ...process.env, DSH_TEXT_IMAGE_SIDE: String(side) },
       signal, windowsHide: true, timeout: 60000, maxBuffer: 64 * 1024 * 1024,
     }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout)
@@ -68,9 +69,9 @@ function block(type, properties) {
 }
 
 export function apply(ctx) {
-  install(ctx, async (text, signal) => {
+  install(ctx, async (text, signal, side) => {
     if (Buffer.byteLength(text) > 256 * 1024) throw new Error('摘要过长')
-    return JSON.parse(await renderText(text, signal))
+    return JSON.parse(await renderText(text, signal, side))
   })
   ctx.tools.register(defineTool({
     name: 'text_to_image',
