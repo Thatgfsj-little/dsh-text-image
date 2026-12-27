@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { Context, Service } from '@deepseek-ai/cordis'
 import { LlmRuntime, LlmAdapter } from '@deepseek-ai/dsh-llm'
 import AttachmentStore from '@deepseek-ai/dsh-attachment'
 import Tools from '@deepseek-ai/dsh-tools'
 import * as plugin from './index.js'
 import {classify} from './compact.js'
+const llmVersion = JSON.parse(readFileSync(new URL('./node_modules/@deepseek-ai/dsh-llm/package.json', import.meta.url), 'utf8')).version
+const [llmMajor, llmMinor] = llmVersion.split('-')[0].split('.').map(Number)
+// 0.4 系列（含 alpha.1）的 adapterStream 会再次拟合输出上限；0.3 系列原样透传。
+const fitsOutputCap = llmMajor > 0 || llmMinor >= 4
 const ctx = new Context()
 const sent = [], pngs = []
 let rejectSave = false
 class Adapter extends LlmAdapter {
   async resolveModel(provider,id) {
-    const inputModalities={'deepseek-flash':['image'],vision:['image','text'],text:['text']}[id]
-    return {provider,id,name:id,inputModalities}
+    const inputModalities={'deepseek-flash':['image'],vision:['image','text'],'vision-window':['image'],text:['text']}[id]
+    const context=id==='vision-window'?{contextWindow:131072}:undefined
+    return {provider,id,name:id,inputModalities,...(context===undefined?{}:{context})}
   }
   async *stream(options) { sent.push(options); yield {type:'finish',reason:{kind:'stop'}} }
 }
@@ -42,17 +48,20 @@ let url='https://api.deepseek.com/anthropic'
 const adapter=new Adapter()
 adapter.dependencies={options:()=>({baseURL:url})}
 llm.registerAdapter(['deepseek-official'],adapter)
+const account=new Adapter()
+account.dependencies={options:()=>({baseURL:url})}
+llm.registerAdapter(['deepseek-account'],account)
 const text = text => ({type:'text',text})
 const user = {role:'user',content:[text('official instruction')]}
 const checkpoint = body => ({role:'user',source:{kind:'compact-checkpoint'},content:[text('open'),text(body),text('close')]})
-async function send(model, messages, summary=false, provider='local') {
+async function send(model, messages, summary=false, provider='local', expectCap) {
   const config={provider,model,maxTokens:2048}
   const call=summary ? llm : await llm.prepareCall(config)
   const options={...config, messages, purpose:summary?'compaction':'agent', sessionId:'matrix'}
   const before=sent.length
   const output=await Array.fromAsync(call.stream(options))
   assert.equal(sent.length,before+1,JSON.stringify(output).slice(0,400))
-  assert.equal(sent.at(-1).maxTokens, summary && model==='vision' && forkActive ? 9216 : 2048)
+  if(expectCap!==false) assert.equal(sent.at(-1).maxTokens, expectCap ?? (summary && (model==='vision'||model==='vision-window') && forkActive ? 9216 : 2048))
   assert.equal(options.maxTokens,2048)
   return sent.at(-1).messages
 }
@@ -85,6 +94,16 @@ const official = (await send(ds,[shared],false,'deepseek-official'))[0].content
 assert.equal(official[1].attachment.width,1176)
 assert.equal(official[1].attachment.height,1176)
 assert.equal(official[2].text.length,299)
+// 0.4 的官方账号路由同样按实际 baseURL 识别为官方规格。
+const accountPage=(await send(ds,[shared],false,'deepseek-account'))[0].content
+assert.equal(accountPage[1].attachment.width,1176)
+assert.equal(accountPage[2].text.length,299)
+// 0.4 起 LlmRuntime 会把输出上限再按上下文窗口余量收紧，不能越过其拟合结果。
+const big={role:'user',content:[text('x'.repeat(490000))]}
+await send('vision-window',[big,user],true,'local',false)
+const fitted=sent.at(-1).maxTokens
+if(fitsOutputCap) assert.ok(fitted>=1024 && fitted<9216,`expected fitted cap below 9216, got ${fitted}`)
+else assert.equal(fitted,9216)
 url='https://api.deepseek.com.proxy.example/v1'
 const relay=(await send(ds,[shared],false,'deepseek-official'))[0].content
 assert.equal(relay[1].attachment.width,840)

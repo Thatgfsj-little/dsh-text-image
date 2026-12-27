@@ -19,15 +19,19 @@ export function classify(model, baseURL) {
   return 'relay'
 }
 
+function adapterEndpoint(llm, provider, prepared) {
+  try {
+    const adapter = prepared?.registration?.adapter ?? llm.registration(provider).adapter
+    if (typeof adapter?.dependencies?.options !== 'function') return undefined
+    return adapter.dependencies.options()?.baseURL
+  } catch { return undefined /* 无法确认官方连接时按转发处理。 */ }
+}
+
 function profile(llm, options, prepared, info) {
   const { provider, model } = options
-  let endpoint = prepared?.config?.baseURL ?? options.baseURL ?? info.baseURL
-  if (!endpoint && provider === 'deepseek-official') {
-    try {
-      const adapter = prepared?.registration?.adapter ?? llm.registration(provider).adapter
-      endpoint = adapter.dependencies.options().baseURL
-    } catch { /* 无法确认官方连接时按转发处理。 */ }
-  }
+  // 官方账号路由 deepseek-account 等同样按实际连接的 baseURL 判定，而不是只看路由名。
+  const endpoint = prepared?.config?.baseURL ?? options.baseURL ?? info.baseURL
+    ?? adapterEndpoint(llm, provider, prepared)
   return classify(model, endpoint)
 }
 
